@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0-dev — 2026-12-13
+
+- Add bounded task context, recent project changes and revision snapshots for new definition edits.
+- Support checkout-local projects and attached worktrees alongside XDG projects.
+- Add exclusive resource claims. Schema 3 requires an explicit upgrade for older checkout-local stores. Back up with the old CLI first. Older clients cannot read upgraded stores.
+
 ## 0.6.0 — 2026-11-24
 
 - Add `tasks reopen` to return completed or cancelled tasks to pending under the same ID.
