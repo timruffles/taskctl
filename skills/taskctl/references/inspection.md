@@ -11,8 +11,16 @@ Use the assigned project ID explicitly when the current directory may select ano
 | What is this task's current brief, progress and result? | `taskctl tasks show ID --json` |
 | Which recent progress notes might answer my question? | `taskctl notes list ID --limit 10 --json` |
 | What did one note record in detail? | `taskctl notes read NOTE_ID` |
-| What did an earlier definition say? | `taskctl tasks history ID --json` |
+| Which tasks preceded or replaced this one? | `taskctl tasks history ID --json` |
 | Has an original task's whole scope finished? | `taskctl tasks watch ID --once --json` |
+
+On 0.7.0-dev, use `taskctl tasks context ID` for a short overview. If `truncated` is true, read the full task. Follow relevant `related_tasks` and `regression_of` references, including completed work. Check the result before relying on an older progress title.
+
+- `taskctl tasks revisions ID --json` gives before and after text for edits recorded since the upgrade. Earlier edits may only record the fields changed. Consult original reports for missing wording.
+- `taskctl tasks history ID --json` shows predecessor and replacement tasks.
+- `taskctl tasks changes --since 2026-12-13T00:00:00Z --json` lists project events from the requested time. Replace the example with an RFC3339 timestamp. Heartbeats do not appear in this feed.
+
+For revisions and changes, pass the returned `cursor` as `--after` while `more` is true. Keep the same filters. With older clients, list all statuses and inspect the individual timestamps and notes.
 
 Repeat `--tag` to require all listed tags. Repeat `--exclude-tag` to omit tasks carrying any of those tags. Default lists contain pending and in-progress definitions. Report evolved originals as history, not additional remaining work. `origin_id` identifies the top-level original; `parent_id` identifies the immediate predecessor.
 

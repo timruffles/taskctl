@@ -2,7 +2,7 @@
 
 ## Select or create the project
 
-Run `taskctl projects show --json`. Project selection is `--project ID`, then `TASKCTL_PROJECT`, then the nearest ancestor `.taskctl.json`. Carry the project ID into other worktrees and subagent instructions. Resolve selection or storage failures before creating anything; create a project only for a new backlog the user requested.
+Run `taskctl projects show --json`. For XDG projects use `--project ID`, then `TASKCTL_PROJECT`, then the nearest ancestor selector. A checkout-local `.taskctl/project.json` or a selector with a local store path requires any requested ID to match. For a checkout-local project run attachment commands from the primary checkout or an attached worktree. Carry the project ID into other worktrees and subagent instructions. Resolve selection or storage failures before creating anything. Create a project only for a new backlog the user requested.
 
 For new work, use `projects create --name NAME --path DIR`. Attach existing worktrees to that same project with `projects attach --project ID --path DIR`.
 
