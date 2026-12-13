@@ -17,6 +17,10 @@ The current task definitions describing work still to do. These tasks are foregr
 **Evolved task**:
 A previous task definition replaced by one or more newer definitions of the remaining work. It is retained for reference and excluded from the frontier.
 
+**Subtask**
+
+An independently claimable task that contributes to an open parent task. A parent can have many subtasks and requires an explicit completion decision once they close. Use `parent_task_id` to follow this relationship.
+
 **Task lineage**:
 The links connecting current tasks to their predecessor definitions, allowing a reader to trace the original intention. These are evolution links, not a parent task assigning concurrent subtasks.
 

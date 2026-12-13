@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0-dev — 2026-12-13
+
+- Run task commands directly and keep the optional `tasks` prefix. Use `subscriptions list` for task subscriptions.
+- Create, move and inspect nested subtasks. Filter by roots or subtree and review descendant progress before closing parents.
+- Schema 4 preserves existing tasks as roots. Back up checkout-local stores before explicitly upgrading. Older clients cannot open the upgraded database.
+
 ## 0.7.0-dev — 2026-12-13
 
 - Add bounded task context, recent project changes and revision snapshots for new definition edits.

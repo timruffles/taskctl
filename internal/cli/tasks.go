@@ -14,6 +14,8 @@ import (
 )
 
 type listItem struct {
+	ParentTaskID     string                  `json:"parent_task_id,omitempty"`
+	PredecessorID    string                  `json:"predecessor_id,omitempty"`
 	ResourceBlockers []store.ResourceBlocker `json:"resource_blockers,omitempty"`
 	ID               string                  `json:"id"`
 	Title            string                  `json:"title"`
@@ -38,11 +40,16 @@ func (a *app) taskResult(t store.Task) error {
 func (a *app) tasks() error {
 	op := a.command
 	switch op {
+	case "tree":
+		return a.tree()
 	case "changes", "revisions", "context":
 		return a.inspectTasks(op)
 	case "available", "in-progress", "blocked", "list":
 		return a.listTasks(op)
 	case "create":
+		if a.o.has("parent") && a.o.get("parent") == "" {
+			return usage("--parent requires a task ID")
+		}
 		if a.o.has("request-id") && a.o.get("request-id") == "" {
 			return usage("--request-id must not be empty")
 		}
@@ -65,28 +72,13 @@ func (a *app) tasks() error {
 			}
 			meta[k] = v
 		}
-		t, err := a.s.CreateWithRequest(store.CreateSpec{Title: title, Brief: brief, Tags: a.o.values["tag"], Metadata: meta, Prerequisites: a.o.values["prerequisite"], Resources: a.o.values["requires-resource"]}, a.o.get("request-id"))
+		t, err := a.s.CreateWithRequest(store.CreateSpec{ParentTaskID: a.o.get("parent"), Title: title, Brief: brief, Tags: a.o.values["tag"], Metadata: meta, Prerequisites: a.o.values["prerequisite"], Resources: a.o.values["requires-resource"]}, a.o.get("request-id"))
 		if err != nil {
 			return err
 		}
 		return a.taskResult(t)
 	case "subscriptions":
-		limit, offset, err := a.pageOptions()
-		if err != nil {
-			return err
-		}
-		items, more, err := a.s.SubscriptionsPage(a.o.get("session"), limit, offset)
-		if err != nil {
-			return err
-		}
-		if a.o.yes("json") {
-			return a.json(map[string]any{"subscriptions": items, "more": more, "next_offset": offset + len(items)})
-		}
-		for _, s := range items {
-			fmt.Fprintf(a.out, "%s  %s  session=%s resume=%t\n", s.ID, s.TaskID, s.Session, s.ResumeIdle)
-		}
-		a.printNextPage(more, offset+len(items))
-		return nil
+		return a.listSubscriptions()
 	case "watch", "wait":
 		return a.watch(op == "wait")
 	}
@@ -94,11 +86,25 @@ func (a *app) tasks() error {
 	var err error
 	claim := a.o.get("claim")
 	switch op {
+	case "move":
+		if a.o.yes("root") == a.o.has("parent") || a.o.has("parent") && a.o.get("parent") == "" {
+			return usage("use either --parent TASK_ID or --root")
+		}
+		t, e := a.s.Move(id, claim, a.o.get("parent"))
+		if e != nil {
+			return e
+		}
+		return a.taskResult(t)
 	case "show":
 		t, e := a.s.Get(id)
 		if e != nil {
 			return e
 		}
+		tree, e := a.s.Tree(id, false)
+		if e != nil {
+			return e
+		}
+		counts := tree[0].Descendants
 		if a.o.yes("json") {
 			areas, more, e := a.s.ScratchListPage(id, a.cfg.ListLimit, 0)
 			if e != nil {
@@ -110,19 +116,26 @@ func (a *app) tasks() error {
 			}
 			return a.json(struct {
 				store.Task
-				Scratch           []scratchpkg.Result `json:"scratch"`
-				ScratchMore       bool                `json:"scratch_more"`
-				ScratchNextOffset int                 `json:"scratch_next_offset"`
-			}{t, refs, more, len(refs)})
+				Descendants       store.ProgressCounts `json:"descendants"`
+				Scratch           []scratchpkg.Result  `json:"scratch"`
+				ScratchMore       bool                 `json:"scratch_more"`
+				ScratchNextOffset int                  `json:"scratch_next_offset"`
+			}{t, counts, refs, more, len(refs)})
 		}
 		if e = a.taskResult(t); e != nil {
 			return e
 		}
 		fmt.Fprintf(a.out, "origin=%s", t.OriginID)
+		if t.ParentTaskID != "" {
+			fmt.Fprintf(a.out, " parent=%s", t.ParentTaskID)
+		}
 		if t.ParentID != "" {
 			fmt.Fprintf(a.out, " predecessor=%s", t.ParentID)
 		}
 		fmt.Fprintln(a.out)
+		if counts != (store.ProgressCounts{}) {
+			fmt.Fprintln(a.out, "subtasks:", formatCounts(counts), "— see taskctl tree", t.ID)
+		}
 		if len(t.Tags) > 0 {
 			fmt.Fprintln(a.out, "tags:", strings.Join(t.Tags, ", "))
 		}
@@ -233,7 +246,7 @@ func (a *app) tasks() error {
 		if e != nil {
 			return e
 		}
-		t, e := a.s.Cancel(id, claim, reason)
+		t, e := a.s.CancelTree(id, claim, reason, a.o.yes("cascade"))
 		if e != nil {
 			return e
 		}
@@ -433,7 +446,7 @@ func (a *app) listTasks(op string) error {
 			filter = "current"
 		}
 	} else if a.o.has("status") {
-		return usage("--status is only supported by tasks list")
+		return usage("--status is only supported by list")
 	}
 	var match func(store.Task) (bool, error)
 	if a.o.has("where") {
@@ -442,13 +455,16 @@ func (a *app) listTasks(op string) error {
 			return err
 		}
 	}
-	items, total, err := a.s.ListMatching(filter, a.o.values["tag"], a.o.values["exclude-tag"], int(limit), int(offset), match)
+	if a.o.has("under") && a.o.get("under") == "" {
+		return usage("--under requires a task ID")
+	}
+	items, total, err := a.s.ListScoped(filter, a.o.values["tag"], a.o.values["exclude-tag"], int(limit), int(offset), match, store.Scope{Roots: a.o.yes("roots"), Under: a.o.get("under")})
 	if err != nil {
 		return err
 	}
 	rows := make([]listItem, 0, len(items))
 	for _, t := range items {
-		r := listItem{ID: t.ID, Title: t.Title, Status: t.Status, OriginID: t.OriginID, Tags: t.Tags, Revision: t.Revision, ResourceBlockers: t.ResourceBlockers}
+		r := listItem{ParentTaskID: t.ParentTaskID, PredecessorID: t.PredecessorID, ID: t.ID, Title: t.Title, Status: t.Status, OriginID: t.OriginID, Tags: t.Tags, Revision: t.Revision, ResourceBlockers: t.ResourceBlockers}
 		if t.Status == "in_progress" {
 			r.Owner = t.Owner
 			r.LastActivityAt = t.LastActivityAt
@@ -464,9 +480,9 @@ func (a *app) listTasks(op string) error {
 	}
 	w := tabwriter.NewWriter(a.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(w, "PROJECT %s  %s\n", a.p.ID, clean(a.p.Name))
-	fmt.Fprintln(w, "ID\tSTATUS\tTITLE\tTAGS\tORIGIN\tOWNER\tLAST ACTIVITY")
+	fmt.Fprintln(w, "ID\tSTATUS\tTITLE\tTAGS\tPARENT\tORIGIN\tOWNER\tLAST ACTIVITY")
 	for _, t := range rows {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Status, clean(t.Title), strings.Join(t.Tags, ","), t.OriginID, t.Owner, t.LastActivityAt)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Status, clean(t.Title), strings.Join(t.Tags, ","), t.ParentTaskID, t.OriginID, t.Owner, t.LastActivityAt)
 	}
 	if err = w.Flush(); err != nil {
 		return err
@@ -479,5 +495,53 @@ func (a *app) listTasks(op string) error {
 	if omitted > 0 {
 		fmt.Fprintln(a.out, strconv.Itoa(omitted)+" more; use --offset "+strconv.Itoa(int(offset)+len(rows)))
 	}
+	return nil
+}
+
+func (a *app) tree() error {
+	root := ""
+	if len(a.args) > 0 {
+		root = a.args[0]
+	}
+	items, err := a.s.Tree(root, a.o.yes("all"))
+	if err != nil {
+		return err
+	}
+	if a.o.yes("json") {
+		return a.json(map[string]any{"project_id": a.p.ID, "tasks": items})
+	}
+	for _, t := range items {
+		fmt.Fprintf(a.out, "%s%s  %s  %s", strings.Repeat("  ", t.Depth), t.ID, t.Status, clean(t.Title))
+		if t.Owner != "" {
+			fmt.Fprintf(a.out, "  @%s", clean(t.Owner))
+		}
+		if t.Descendants != (store.ProgressCounts{}) {
+			fmt.Fprintf(a.out, "  [%s]", formatCounts(t.Descendants))
+		}
+		fmt.Fprintln(a.out)
+	}
+	return nil
+}
+
+func formatCounts(c store.ProgressCounts) string {
+	return fmt.Sprintf("%d pending, %d active, %d completed, %d cancelled", c.Pending, c.Active, c.Completed, c.Cancelled)
+}
+
+func (a *app) listSubscriptions() error {
+	limit, offset, err := a.pageOptions()
+	if err != nil {
+		return err
+	}
+	items, more, err := a.s.SubscriptionsPage(a.o.get("session"), limit, offset)
+	if err != nil {
+		return err
+	}
+	if a.o.yes("json") {
+		return a.json(map[string]any{"subscriptions": items, "more": more, "next_offset": offset + len(items)})
+	}
+	for _, s := range items {
+		fmt.Fprintf(a.out, "%s  %s  session=%s resume=%t\n", s.ID, s.TaskID, s.Session, s.ResumeIdle)
+	}
+	a.printNextPage(more, offset+len(items))
 	return nil
 }

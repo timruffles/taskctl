@@ -49,6 +49,12 @@ type flagSpec struct {
 }
 
 var flagSpecs = map[string]flagSpec{
+	"parent":            {"string", "Parent task ID", false},
+	"root":              {"bool", "Detach this task from its parent", false},
+	"roots":             {"bool", "Only tasks without a parent", false},
+	"under":             {"string", "Only descendants of this task", false},
+	"all":               {"bool", "Include closed tasks and replacement history", false},
+	"cascade":           {"bool", "Also cancel pending descendants (active claims prevent cancellation)", false},
 	"after":             {"int", "Start reading after this event ID", false},
 	"area":              {"string", "Scratch area ID", false},
 	"before":            {"int", "Return notes before this event ID", false},

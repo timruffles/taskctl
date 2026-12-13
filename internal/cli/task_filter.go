@@ -21,6 +21,8 @@ func compileTaskFilter(expression string) (func(store.Task) (bool, error), error
 		cel.Variable("owner", cel.StringType),
 		cel.Variable("prerequisites", cel.ListType(cel.StringType)),
 		cel.Variable("origin_id", cel.StringType),
+		cel.Variable("parent_task_id", cel.StringType),
+		cel.Variable("predecessor_id", cel.StringType),
 		cel.Variable("parent_id", cel.StringType),
 		cel.Function("search", cel.Overload("search_string_string",
 			[]*cel.Type{cel.StringType, cel.StringType}, cel.BoolType,
@@ -50,6 +52,7 @@ func compileTaskFilter(expression string) (func(store.Task) (bool, error), error
 			"id": task.ID, "title": task.Title, "brief": task.Brief, "status": task.Status,
 			"tags": task.Tags, "metadata": task.Metadata, "owner": task.Owner,
 			"prerequisites": task.Prerequisites, "origin_id": task.OriginID, "parent_id": task.ParentID,
+			"predecessor_id": task.PredecessorID, "parent_task_id": task.ParentTaskID,
 		})
 		if err != nil {
 			return false, usage(fmt.Sprintf("--where evaluation failed for %s: %v", task.ID, err))

@@ -2,7 +2,7 @@
 
 Evolve a pending or in-progress task when substantial work is done or its remaining scope needs a new definition, including newly discovered necessary work. The old definition becomes immutable with status `evolved`; new task IDs become the current work. Use `edit` for a correction that keeps the same scope and ID, `progress` for a checkpoint, and `complete` when no work remains.
 
-Use this operation to split an existing task into independently claimable pieces. Omit `continue_with` if all ready pieces should go back to the agent queue. To add work under a standing umbrella, use [an epic tag and a shared tag](coordination.md#split-a-task-or-group-related-work).
+Use this operation to split an existing task into independently claimable pieces. Omit `continue_with` if all ready pieces should go back to the agent queue. To add work under a standing umbrella, use [subtasks](coordination.md#split-a-task-or-group-related-work).
 
 ## Preserve the useful context
 
@@ -12,7 +12,7 @@ Read the current task, including its revision, before preparing the replacement:
 taskctl tasks show T1 --json
 ```
 
-Put completed work, verification and durable repository paths in the evolution summary. Give every replacement a brief that a fresh agent can act on without reading its ancestors: what remains, relevant interfaces or decisions, and the acceptance condition. Keep only the context needed for that work. Tasks inherit tags, metadata, prerequisites and scratch references.
+Put completed work, verification and durable repository paths in the evolution summary. Give every replacement a brief that a fresh agent can act on without reading its ancestors: what remains, relevant interfaces or decisions, and the acceptance condition. Keep only the context needed for that work. Tasks inherit their parent task, tags, metadata, prerequisites and scratch references.
 
 For example, after the parser is implemented, `remaining.json` might contain:
 

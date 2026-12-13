@@ -118,6 +118,8 @@ func (s *Store) Context(id string, budget int) ([]byte, error) {
 		Result        string   `json:"result"`
 		Origin        string   `json:"origin_id"`
 		Parent        string   `json:"parent_id"`
+		ParentTask    string   `json:"parent_task_id,omitempty"`
+		Predecessor   string   `json:"predecessor_id,omitempty"`
 		Note          string   `json:"progress_note_id,omitempty"`
 		Owner         string   `json:"owner,omitempty"`
 		Prerequisites []string `json:"prerequisites,omitempty"`
@@ -130,7 +132,7 @@ func (s *Store) Context(id string, budget int) ([]byte, error) {
 	c := context{
 		ID: t.ID, Status: t.Status, Revision: t.Revision,
 		Title: t.Title, Brief: t.Brief, Progress: t.Progress, Result: t.Result,
-		Origin: t.OriginID, Parent: t.ParentID, Note: t.ProgressNoteID, Owner: t.Owner,
+		Origin: t.OriginID, Parent: t.ParentID, ParentTask: t.ParentTaskID, Predecessor: t.PredecessorID, Note: t.ProgressNoteID, Owner: t.Owner,
 		Prerequisites: t.Prerequisites, Related: t.Metadata["related_tasks"],
 		Regression: t.Metadata["regression_of"], Worktree: t.Metadata["worktree"],
 		More: fmt.Sprintf("tasks show %s; notes list %s; tasks history %s; tasks revisions %s", id, id, id, id),

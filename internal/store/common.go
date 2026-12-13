@@ -64,7 +64,7 @@ func OpenExisting(path, projectID string) (*Store, error) {
 }
 
 // OpenCheckout protects local databases shared with earlier clients that
-// cannot read schema 3. Even an inspection command would otherwise upgrade them.
+// cannot read schema 4. Even an inspection command would otherwise upgrade them.
 func OpenCheckout(path, projectID string, allowUpgrade bool) (*Store, error) {
 	return openStore(path, projectID, false, allowUpgrade)
 }
@@ -107,7 +107,7 @@ func openStore(path, projectID string, create, allowUpgrade bool) (*Store, error
 			db.Close()
 			return nil, classify(err)
 		}
-		if version != "3" {
+		if version != "4" {
 			db.Close()
 			return nil, failure("upgrade_required", "checkout store upgrade would prevent access by older clients. Back up with the old CLI and stop old clients before setting TASKCTL_UPGRADE_PROJECT="+projectID+" for one command")
 		}
@@ -142,7 +142,7 @@ func openStore(path, projectID string, create, allowUpgrade bool) (*Store, error
 			var existing string
 			err := tx.QueryRow("SELECT value FROM store_info WHERE key='project_id'").Scan(&existing)
 			if errors.Is(err, sql.ErrNoRows) {
-				_, err = tx.Exec("INSERT INTO store_info(key,value) VALUES('project_id',?),('schema_version','3')", projectID)
+				_, err = tx.Exec("INSERT INTO store_info(key,value) VALUES('project_id',?),('schema_version','4')", projectID)
 				return err
 			}
 			if err != nil {
@@ -155,15 +155,15 @@ func openStore(path, projectID string, create, allowUpgrade bool) (*Store, error
 			if err = tx.QueryRow("SELECT value FROM store_info WHERE key='schema_version'").Scan(&version); err != nil {
 				return err
 			}
-			if version != "1" && version != "2" && version != "3" {
-				return failure("unsupported_schema", "expected schema version 1, 2 or 3, found "+version)
+			if version != "1" && version != "2" && version != "3" && version != "4" {
+				return failure("unsupported_schema", "expected schema version 1 through 4, found "+version)
 			}
 			if version == "1" {
 				if err := s.migrateNotesTx(tx); err != nil {
 					return err
 				}
 			}
-			_, err = tx.Exec("UPDATE store_info SET value='3' WHERE key='schema_version' AND value<>'3'")
+			_, err = tx.Exec("UPDATE store_info SET value='4' WHERE key='schema_version' AND value<>'4'")
 			return err
 		})
 		unlock()
@@ -195,11 +195,14 @@ func (s *Store) validateExisting(q Queryer) error {
 	if project.String != s.ProjectID {
 		return failure("wrong_project", "database belongs to a different project")
 	}
-	if version.String != "1" && version.String != "2" && version.String != "3" {
-		return failure("unsupported_schema", "expected schema version 1, 2 or 3, found "+version.String)
+	if version.String != "1" && version.String != "2" && version.String != "3" && version.String != "4" {
+		return failure("unsupported_schema", "expected schema version 1 through 4, found "+version.String)
 	}
 	tables := append([]string{}, archiveTables...)
-	if version.String == "3" {
+	if version.String == "4" {
+		tables = append(tables, "subtasks")
+	}
+	if version.String == "3" || version.String == "4" {
 		tables = append(tables, "resources", "task_resource_requirements", "resource_holds")
 	}
 	for _, table := range tables {
@@ -234,11 +237,11 @@ func schemaCurrent(q Queryer) (bool, error) {
  ('table','create_requests'),('table','scratch_cleanup_state'),('table','notes'),
  ('index','notes_task_order'),('index','notes_task_live_order'),('index','notes_with_bodies'),
  ('index','events_hook_task_id'),
- ('index','tasks_status_id'),('index','tasks_owner'),('index','tasks_origin'),('index','tasks_parent'),
+ ('index','tasks_status_id'),('index','tasks_owner'),('table','subtasks'),('index','subtasks_parent'),('index','tasks_origin'),('index','tasks_parent'),
  ('index','tags_lookup'),('index','prerequisites_reverse'),('index','events_task_id'),
  ('index','subscriptions_session'),('index','subscriptions_session_order'),
  ('index','scratch_refs_area_task'),('index','scratch_unreferenced')
-) SELECT (SELECT value='3' FROM store_info WHERE key='schema_version') AND NOT EXISTS(SELECT 1 FROM required r WHERE NOT EXISTS(
+) SELECT (SELECT value='4' FROM store_info WHERE key='schema_version') AND NOT EXISTS(SELECT 1 FROM required r WHERE NOT EXISTS(
  SELECT 1 FROM sqlite_schema s WHERE s.type=r.type AND s.name=r.name
  AND (r.name<>'events_hook_task_id' OR s.sql=?)))`, hookIndexSQL).Scan(&current)
 	return current, err

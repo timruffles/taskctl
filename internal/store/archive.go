@@ -279,8 +279,8 @@ func openBackup(path string) (*sql.DB, *sql.Tx, string, error) {
 	if err = tx.QueryRow("SELECT value FROM store_info WHERE key='schema_version'").Scan(&version); err != nil {
 		return fail(invalidArchive(err))
 	}
-	if version != "1" && version != "2" && version != "3" {
-		return fail(failure("unsupported_schema", "backup schema must be version 1, 2 or 3"))
+	if version != "1" && version != "2" && version != "3" && version != "4" {
+		return fail(failure("unsupported_schema", "backup schema must be version 1 through 4"))
 	}
 	if err = tx.QueryRow("SELECT value FROM store_info WHERE key='project_id'").Scan(&projectID); err != nil {
 		return fail(invalidArchive(err))
@@ -429,7 +429,19 @@ func (s *Store) restoreSource(source *sql.Tx, projectID string, prepareNotes fun
 				return err
 			}
 		}
-		if version == "3" {
+		if version == "4" {
+			if err := restoreTable(source, tx, "subtasks"); err != nil {
+				return err
+			}
+			var invalid bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM subtasks s JOIN tasks t ON t.id=s.task_id JOIN tasks p ON p.id=s.parent_id WHERE t.status IN ('pending','in_progress') AND p.status NOT IN ('pending','in_progress'))").Scan(&invalid); err != nil {
+				return err
+			}
+			if invalid {
+				return failure("invalid_backup", "open subtask under a closed task")
+			}
+		}
+		if version == "3" || version == "4" {
 			for _, table := range []string{"resources", "task_resource_requirements"} {
 				if err := restoreTable(source, tx, table); err != nil {
 					return err

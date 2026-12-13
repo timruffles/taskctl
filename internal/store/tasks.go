@@ -34,6 +34,12 @@ CREATE INDEX IF NOT EXISTS tasks_status_id ON tasks(status,id);
 CREATE INDEX IF NOT EXISTS tasks_owner ON tasks(owner,status);
 CREATE INDEX IF NOT EXISTS tasks_origin ON tasks(origin_id,id);
 CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_id,id);
+CREATE TABLE IF NOT EXISTS subtasks (
+ task_id INTEGER PRIMARY KEY REFERENCES tasks(id),
+ parent_id INTEGER NOT NULL REFERENCES tasks(id),
+ CHECK(task_id <> parent_id)
+);
+CREATE INDEX IF NOT EXISTS subtasks_parent ON subtasks(parent_id,task_id);
 CREATE TABLE IF NOT EXISTS tags (
  task_id INTEGER NOT NULL REFERENCES tasks(id),
  tag TEXT NOT NULL CHECK(length(trim(tag)) > 0),
@@ -67,6 +73,8 @@ type ResourceBlocker struct {
 }
 
 type Task struct {
+	ParentTaskID     string            `json:"parent_task_id,omitempty"`
+	PredecessorID    string            `json:"predecessor_id,omitempty"`
 	Resources        []string          `json:"requires_resources,omitempty"`
 	ResourceBlockers []ResourceBlocker `json:"resource_blockers,omitempty"`
 	ID               string            `json:"id"`
@@ -91,6 +99,7 @@ type Task struct {
 }
 
 type CreateSpec struct {
+	ParentTaskID  string            `json:"parent_task_id,omitempty"`
 	Resources     []string          `json:"requires_resources,omitempty"`
 	Key           string            `json:"key,omitempty"`
 	Title         string            `json:"title"`
@@ -116,7 +125,7 @@ const taskResourcesProjection = `
 
 const taskProjection = `
  COALESCE(t.id,0),COALESCE(t.title,''),COALESCE(t.brief,''),COALESCE(t.status,''),
- COALESCE(t.origin_id,t.id,0),COALESCE(t.parent_id,0),COALESCE(t.revision,0),
+ COALESCE(t.origin_id,t.id,0),COALESCE(t.parent_id,0),COALESCE((SELECT parent_id FROM subtasks WHERE task_id=t.id),0),COALESCE(t.revision,0),
  COALESCE(t.owner,''),COALESCE(t.claim_id,''),COALESCE(t.progress,''),COALESCE(t.result,''),
  COALESCE(t.created_at,''),COALESCE(t.updated_at,''),COALESCE(t.last_activity_at,''),
  (SELECT json_group_array(tag) FROM (SELECT tag FROM tags WHERE task_id=t.id ORDER BY tag)),
@@ -127,7 +136,7 @@ const taskProjection = `
 
 const listTaskProjection = `
  COALESCE(t.id,0),COALESCE(t.title,''),'',COALESCE(t.status,''),
- COALESCE(t.origin_id,t.id,0),COALESCE(t.parent_id,0),COALESCE(t.revision,0),
+ COALESCE(t.origin_id,t.id,0),COALESCE(t.parent_id,0),COALESCE((SELECT parent_id FROM subtasks WHERE task_id=t.id),0),COALESCE(t.revision,0),
  COALESCE(t.owner,''),COALESCE(t.claim_id,''),'','',
  COALESCE(t.created_at,''),COALESCE(t.updated_at,''),COALESCE(t.last_activity_at,''),
  (SELECT json_group_array(tag) FROM (SELECT tag FROM tags WHERE task_id=t.id ORDER BY tag)),
@@ -138,15 +147,16 @@ type taskScanner interface{ Scan(...any) error }
 
 func scanTask(row taskScanner, prefix ...any) (Task, error) {
 	var t Task
-	var id, origin, parent int64
+	var id, origin, parent, parentTask int64
 	var tagsJSON, metadataJSON, prerequisitesJSON, resourcesJSON, blockersJSON string
-	dest := append(prefix, &id, &t.Title, &t.Brief, &t.Status, &origin, &parent,
+	dest := append(prefix, &id, &t.Title, &t.Brief, &t.Status, &origin, &parent, &parentTask,
 		&t.Revision, &t.Owner, &t.ClaimID, &t.Progress, &t.Result, &t.CreatedAt,
 		&t.UpdatedAt, &t.LastActivityAt, &tagsJSON, &metadataJSON, &prerequisitesJSON, &resourcesJSON, &blockersJSON, &t.ProgressNoteID, &t.ProgressAt)
 	if err := row.Scan(dest...); err != nil {
 		return Task{}, err
 	}
 	t.ID, t.OriginID, t.ParentID = taskID(id), taskID(origin), taskID(parent)
+	t.PredecessorID, t.ParentTaskID = t.ParentID, taskID(parentTask)
 	t.Status = publicEvolutionName(t.Status)
 	if err := json.Unmarshal([]byte(tagsJSON), &t.Tags); err != nil {
 		return Task{}, err
@@ -207,7 +217,7 @@ func validateMetadataKey(key string) (string, error) {
 		return "", err
 	}
 	switch strings.ToLower(key) {
-	case "id", "status", "owner", "claim_id", "origin_id", "parent_id", "revision":
+	case "id", "status", "owner", "claim_id", "origin_id", "parent_id", "parent_task_id", "predecessor_id", "revision":
 		return "", failure("invalid_input", "metadata key "+key+" is reserved")
 	}
 	return key, nil
@@ -218,7 +228,10 @@ func normaliseSpec(spec CreateSpec, replacement bool) (CreateSpec, error) {
 	if err != nil {
 		return CreateSpec{}, err
 	}
-	out := CreateSpec{Key: spec.Key, Title: title, Brief: spec.Brief, Tags: []string{}, Metadata: map[string]string{}, Prerequisites: []string{}}
+	if replacement && spec.ParentTaskID != "" {
+		return CreateSpec{}, failure("invalid_input", "replacements inherit the original task’s parent")
+	}
+	out := CreateSpec{ParentTaskID: spec.ParentTaskID, Key: spec.Key, Title: title, Brief: spec.Brief, Tags: []string{}, Metadata: map[string]string{}, Prerequisites: []string{}}
 	if replacement {
 		if strings.TrimSpace(out.Brief) == "" {
 			return CreateSpec{}, failure("invalid_input", "each replacement requires a self-contained brief")
@@ -308,6 +321,11 @@ func (s *Store) insertTask(tx *sql.Tx, spec CreateSpec, origin, parent int64, no
 			return 0, err
 		}
 	}
+	if spec.ParentTaskID != "" {
+		if err = attachSubtask(tx, id, spec.ParentTaskID); err != nil {
+			return 0, err
+		}
+	}
 	for _, tag := range spec.Tags {
 		if _, err = tx.Exec("INSERT INTO tags(task_id,tag) VALUES(?,?)", id, tag); err != nil {
 			return 0, err
@@ -388,6 +406,11 @@ func (s *Store) CreateWithRequest(spec CreateSpec, requestID string) (Task, erro
 			return err
 		}
 		for _, prerequisite := range prerequisites {
+			if spec.ParentTaskID != "" {
+				if err := checkTaskEdge(tx, id, prerequisite); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec("INSERT INTO prerequisites(task_id,prerequisite_id) VALUES(?,?)", id, prerequisite); err != nil {
 				return err
 			}
@@ -478,6 +501,10 @@ func (s *Store) List(filter string, tags, excludedTags []string, limit, offset i
 
 // ListMatching evaluates match on each candidate in the same read snapshot.
 func (s *Store) ListMatching(filter string, tags, excludedTags []string, limit, offset int, match func(Task) (bool, error)) ([]Task, int, error) {
+	return s.ListScoped(filter, tags, excludedTags, limit, offset, match, Scope{})
+}
+
+func (s *Store) ListScoped(filter string, tags, excludedTags []string, limit, offset int, match func(Task) (bool, error), scope Scope) ([]Task, int, error) {
 	if limit < 0 || offset < 0 {
 		return nil, 0, failure("invalid_input", "limit and offset must not be negative")
 	}
@@ -507,6 +534,23 @@ func (s *Store) ListMatching(filter string, tags, excludedTags []string, limit, 
 		return nil, 0, failure("invalid_input", "unknown task filter "+filter)
 	}
 	args := make([]any, 0, len(tags)+len(excludedTags)+2)
+	if scope.Roots && scope.Under != "" {
+		return nil, 0, failure("invalid_input", "choose either --roots or --under")
+	}
+	if scope.Roots {
+		conditions = append(conditions, "NOT EXISTS(SELECT 1 FROM subtasks WHERE task_id=t.id)")
+	}
+	if scope.Under != "" {
+		n, err := taskNumber(scope.Under)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := prerequisiteExists(s.DB, n); err != nil {
+			return nil, 0, err
+		}
+		conditions = append(conditions, "t.id IN ("+descendants+" SELECT id FROM branch WHERE depth>0)")
+		args = append(args, n)
+	}
 	for _, tag := range tags {
 		tag, err := validateLabel(tag, "tag")
 		if err != nil {
@@ -761,6 +805,9 @@ func (s *Store) Complete(id, claim, summary string) (Task, error) {
 		if err := requireReady(tx, t); err != nil {
 			return err
 		}
+		if err := requireClosedChildren(tx, n); err != nil {
+			return err
+		}
 		now := timestamp(s.Now())
 		released, err := clearResourceHolds(tx, n)
 		if err != nil {
@@ -780,6 +827,9 @@ func (s *Store) Complete(id, claim, summary string) (Task, error) {
 }
 
 func (s *Store) Cancel(id, claim, reason string) (Task, error) {
+	return s.CancelTree(id, claim, reason, false)
+}
+func (s *Store) CancelTree(id, claim, reason string, cascade bool) (Task, error) {
 	if strings.TrimSpace(reason) == "" {
 		return Task{}, failure("invalid_input", "cancellation requires a reason")
 	}
@@ -787,28 +837,43 @@ func (s *Store) Cancel(id, claim, reason string) (Task, error) {
 		if err := requireEditable(t, claim); err != nil {
 			return err
 		}
-		now := timestamp(s.Now())
-		released, err := clearResourceHolds(tx, n)
-		if err != nil {
+		if cascade {
+			if err := s.cancelDescendants(tx, n, reason); err != nil {
+				return err
+			}
+		} else if err := requireClosedChildren(tx, n); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE tasks SET status='cancelled',owner='',claim_id='',result=?,revision=revision+1,updated_at=?,last_activity_at=? WHERE id=?`, reason, now, now, n); err != nil {
-			return err
-		}
-		if _, err := s.emit(tx, n, "cancelled", reason, map[string]any{"previous_owner": t.Owner}); err != nil {
-			return err
-		}
-		if err := s.refreshScratch(tx, n); err != nil {
-			return err
-		}
-		return s.emitResourceAvailability(tx, released, "")
+		return s.cancelOne(tx, n, t.Owner, reason)
 	})
+}
+func (s *Store) cancelOne(tx *sql.Tx, n int64, owner, reason string) error {
+	now := timestamp(s.Now())
+	released, err := clearResourceHolds(tx, n)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET status='cancelled',owner='',claim_id='',result=?,revision=revision+1,updated_at=?,last_activity_at=? WHERE id=?`, reason, now, now, n); err != nil {
+		return err
+	}
+	if _, err := s.emit(tx, n, "cancelled", reason, map[string]any{"previous_owner": owner}); err != nil {
+		return err
+	}
+	if err := s.refreshScratch(tx, n); err != nil {
+		return err
+	}
+	return s.emitResourceAvailability(tx, released, "")
 }
 
 func (s *Store) Reopen(id, reason string) (Task, error) {
 	return s.taskWrite(id, func(tx *sql.Tx, n int64, t Task) error {
 		if t.Status != "completed" && t.Status != "cancelled" {
 			return failure("conflict", "task "+id+" is "+t.Status+"; reopen requires completed or cancelled")
+		}
+		if t.ParentTaskID != "" {
+			if _, err := openParent(tx, t.ParentTaskID); err != nil {
+				return err
+			}
 		}
 		now := timestamp(s.Now())
 		if _, err := tx.Exec(`UPDATE tasks SET status='pending',result='',revision=revision+1,updated_at=?,last_activity_at='' WHERE id=?`, now, n); err != nil {
@@ -938,12 +1003,13 @@ func checkTaskEdge(q Queryer, from, to int64) error {
  VALUES(?)
  UNION SELECT p.prerequisite_id FROM reachable r JOIN prerequisites p ON p.task_id=r.id
  UNION SELECT t.id FROM reachable r JOIN tasks t ON t.parent_id=r.id
+ UNION SELECT s.task_id FROM reachable r JOIN subtasks s ON s.parent_id=r.id
 ) SELECT EXISTS(SELECT 1 FROM reachable WHERE id=?)`, to, from).Scan(&cycle)
 	if err != nil {
 		return err
 	}
 	if cycle {
-		return failure("conflict", "prerequisites and replacement lineage would create a cycle at "+taskID(from))
+		return failure("conflict", "task relationships would create a cycle at "+taskID(from))
 	}
 	return nil
 }
@@ -958,6 +1024,7 @@ func checkTaskCycles(tx *sql.Tx) error {
  CREATE TEMP TABLE cycle_batch(id INTEGER PRIMARY KEY);
  INSERT OR IGNORE INTO cycle_edges SELECT task_id,prerequisite_id FROM prerequisites;
  INSERT OR IGNORE INTO cycle_edges SELECT parent_id,id FROM tasks WHERE parent_id IS NOT NULL;
+ INSERT OR IGNORE INTO cycle_edges SELECT parent_id,task_id FROM subtasks;
  INSERT INTO cycle_degrees SELECT dst,COUNT(*) FROM cycle_edges GROUP BY dst;
  INSERT OR IGNORE INTO cycle_degrees SELECT src,0 FROM cycle_edges;`); err != nil {
 		return err
@@ -984,7 +1051,7 @@ func checkTaskCycles(tx *sql.Tx) error {
 			if err != nil {
 				return err
 			}
-			return failure("conflict", "prerequisites and replacement lineage would create a cycle at "+taskID(id))
+			return failure("conflict", "task relationships would create a cycle at "+taskID(id))
 		}
 		if _, err := tx.Exec(`UPDATE cycle_degrees SET degree=degree-(
  SELECT COUNT(*) FROM cycle_edges e JOIN cycle_batch b ON b.id=e.src WHERE e.dst=cycle_degrees.id)
@@ -1057,6 +1124,7 @@ func inheritSpec(original Task, child CreateSpec) CreateSpec {
 	for _, tag := range child.Tags {
 		tags[tag] = true
 	}
+	child.ParentTaskID = original.ParentTaskID
 	child.Tags = make([]string, 0, len(tags))
 	for tag := range tags {
 		child.Tags = append(child.Tags, tag)
@@ -1118,6 +1186,9 @@ func (s *Store) Evolve(id, claim string, revision int64, spec EvolveSpec) ([]Tas
 		}
 		if spec.ContinueWith != "" && original.Status != "in_progress" {
 			return failure("conflict", "continue_with requires an active original claim")
+		}
+		if err := requireClosedChildren(tx, n); err != nil {
+			return err
 		}
 		origin, err := taskNumber(original.OriginID)
 		if err != nil {

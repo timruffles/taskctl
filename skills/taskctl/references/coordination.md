@@ -9,7 +9,8 @@ For new work, use `projects create --name NAME --path DIR`. Attach existing work
 ## Split a task or group related work
 
 - If one task should become several tasks with a shared completion outcome, use [evolution](evolution.md). The original enters history and its outcome follows the replacements.
-- For an ongoing epic, put `epic` and a shared tag such as `planet-globes` on the umbrella task. Give each member `planet-globes`. List members with `taskctl tasks list --tag planet-globes --exclude-tag epic`. Add `--status all` to include finished work. Group membership has no automatic completion rollup. Use prerequisites only where one task cannot start until another succeeds.
+- For a standing parent, use `taskctl create --parent ID --title TITLE` or `taskctl move CHILD --parent ID`. Inspect with `taskctl tree ID` and select work with `taskctl available --under ID`. Claims are independent. Finish or move open children before completing or evolving their parent. Use prerequisites for ordering. Use `move CHILD --root` to detach a subtree.
+- Direct task commands and the older `taskctl tasks` form both work. List subscriptions with `taskctl subscriptions list`.
 
 ## Define and assign work
 

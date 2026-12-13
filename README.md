@@ -25,6 +25,10 @@ Passing `main` builds also publish all four binary archives in **Actions → CI*
 
 ## Use it with agents
 
+Task commands run directly, so `taskctl list` and `taskctl tasks list` are equivalent. Existing scripts can keep the `tasks` prefix. Commands for projects, notes, resources, scratch, integrations and subscription delivery keep their namespaces. Use `taskctl subscriptions list` to list task subscriptions. The previous `taskctl tasks subscriptions` also works.
+
+Before installing over an older checkout-local client, read the [upgrade instructions](#checkout-upgrade).
+
 ### 1. Create one project for the work
 
 From the repository your agents will work on:
@@ -39,14 +43,14 @@ The first command creates a database and writes a `.taskctl.json` selector in th
 Create a few concrete tasks. These examples assume a new project, where the returned IDs are `T1`, `T2` and `T3`:
 
 ```sh
-taskctl tasks create --title 'Read CSV input' --tag import \
+taskctl create --title 'Read CSV input' --tag import \
   --brief 'Implement CSV reading in package input. Return records with named fields and useful errors for malformed rows. Add parser tests.'
-taskctl tasks create --title 'Add import command' --tag import \
+taskctl create --title 'Add import command' --tag import \
   --brief 'Add the import subcommand and --help text. Accept an input file path and report usage errors. Keep CSV parsing in package input.'
-taskctl tasks create --title 'Verify CSV import end to end' --tag import \
+taskctl create --title 'Verify CSV import end to end' --tag import \
   --brief 'Connect the import command to package input. Test a valid file, malformed CSV and a missing path; document one working invocation.' \
   --prerequisite T1 --prerequisite T2
-taskctl tasks available
+taskctl available
 ```
 
 Two agents can start `T1` and `T2`. `T3` becomes available after both prerequisites succeed. A task brief should say what remains, where to work and what evidence will establish completion.
@@ -74,9 +78,9 @@ taskctl coordinates task ownership; your agent harness starts agents and gives t
 The agent starts with a short list and loads the chosen task's details:
 
 ```sh
-taskctl tasks available --tag import --limit 10 --json
-taskctl tasks show T1 --json
-taskctl tasks claim T1 --session AGENT_SESSION_ID --json
+taskctl available --tag import --limit 10 --json
+taskctl show T1 --json
+taskctl claim T1 --session AGENT_SESSION_ID --json
 ```
 
 A successful claim returns a `claim_id`. Use that exact value wherever `CLAIM_TOKEN` appears below. Concurrent claims are safe: one succeeds and the other receives a conflict. A list is only a snapshot; successful `claim` establishes ownership.
@@ -86,8 +90,8 @@ With Codex hooks, the session identity must match the hook's `agent_id` when pre
 Agents can attach useful references without putting them in every list:
 
 ```sh
-taskctl tasks metadata T1 --claim CLAIM_TOKEN --key worktree --value /absolute/agent-worktree
-taskctl tasks metadata T1 --claim CLAIM_TOKEN --key agent_session_id --value AGENT_SESSION_ID
+taskctl metadata T1 --claim CLAIM_TOKEN --key worktree --value /absolute/agent-worktree
+taskctl metadata T1 --claim CLAIM_TOKEN --key agent_session_id --value AGENT_SESSION_ID
 ```
 
 ## See what remains
@@ -96,42 +100,42 @@ Start with these commands while agents work:
 
 | What you want to know | Command |
 | --- | --- |
-| All unfinished current tasks | `taskctl tasks list` |
-| Work an agent can claim now | `taskctl tasks available` |
-| Work currently claimed, its owner and last activity | `taskctl tasks in-progress` |
-| Pending work waiting on prerequisites | `taskctl tasks blocked` |
-| Current work in one area | `taskctl tasks list --tag import` |
-| A task's brief, latest progress, prerequisites and result | `taskctl tasks show T1` |
+| All unfinished current tasks | `taskctl list` |
+| Work an agent can claim now | `taskctl available` |
+| Work currently claimed, its owner and last activity | `taskctl in-progress` |
+| Pending work waiting on prerequisites | `taskctl blocked` |
+| Current work in one area | `taskctl list --tag import` |
+| A task's brief, latest progress, prerequisites and result | `taskctl show T1` |
 | Recent progress-note titles | `taskctl notes list T1 --limit 10` |
 | One note's full Markdown body | `taskctl notes read NOTE_ID` |
-| Preserved text before and after edits | `taskctl tasks revisions T1 --json` |
-| Bounded current brief and latest outcome | `taskctl tasks context T1 --max-context-bytes 3000` |
-| Project events in event order | `taskctl tasks changes --since 2026-12-01T00:00:00Z --limit 20 --json` |
-| Original and replacement definitions | `taskctl tasks history T1` |
-| A snapshot of an original task's overall outcome | `taskctl tasks watch T1 --once` |
-| Completed work | `taskctl tasks list --status completed` |
+| Preserved text before and after edits | `taskctl revisions T1 --json` |
+| Bounded current brief and latest outcome | `taskctl context T1 --max-context-bytes 3000` |
+| Project events in event order | `taskctl changes --since 2026-12-01T00:00:00Z --limit 20 --json` |
+| Original and replacement definitions | `taskctl history T1` |
+| A snapshot of an original task's overall outcome | `taskctl watch T1 --once` |
+| Completed work | `taskctl list --status completed` |
 
 The default list contains pending and in-progress tasks. Completed, cancelled and evolved definitions stay in history. The `ORIGIN` column points back to the top-level original; `show` also names the immediate predecessor. You can inspect old intent without making it the default view.
 
 Lists default to 20 rows and print a continuation command when more remain:
 
 ```sh
-taskctl tasks list --tag import --limit 20 --offset 20
-taskctl tasks show T1 --json
+taskctl list --tag import --limit 20 --offset 20
+taskctl show T1 --json
 ```
 
 `--json` gives agents and scripts structured output. Task lists include `total`, `omitted` and `next_offset`; `total` counts all matching tasks, including those beyond the current page. History, subscription and scratch lists use `more` and `next_offset`. Notes are newest first, with `more` and `next_before`; pass that event ID as `--before` for older entries. Lists cap at 200 rows and omit large briefs and note bodies. `notes read` streams raw Markdown and does not accept `--json`.
 
-Repeated tags mean AND: `--tag import --tag tests` selects tasks carrying both tags. Repeat `--exclude-tag` to omit tasks carrying any excluded tag. For example, `taskctl tasks available --exclude-tag human --exclude-tag epic` shows the agent queue. Tag filters apply before pagination. Add a tag with `tasks tag ID --tag TAG`, supplying `--claim` if the task is in progress.
+Repeated tags mean AND: `--tag import --tag tests` selects tasks carrying both tags. Repeat `--exclude-tag` to omit tasks carrying any excluded tag. For example, `taskctl available --exclude-tag human --exclude-tag epic` shows the agent queue. Tag filters apply before pagination. Add a tag with `tasks tag ID --tag TAG`, supplying `--claim` if the task is in progress.
 
 Use `--where` on `tasks list`, `available`, `blocked` or `in-progress` for a [CEL](https://cel.dev/) expression that returns a boolean. Status and tag flags narrow the candidates first. CEL filters those candidates before pagination, including the reported total.
 
 ```sh
-taskctl tasks available --where 'search(title, "advisor") && !("human" in tags)'
-taskctl tasks list --status all --where '"beads_id" in metadata && metadata["beads_id"] == "asc-42"'
+taskctl available --where 'search(title, "advisor") && !("human" in tags)'
+taskctl list --status all --where '"beads_id" in metadata && metadata["beads_id"] == "asc-42"'
 ```
 
-- `id`, `title`, `brief`, `status`, `owner`, `origin_id` and `parent_id` are strings. A missing owner or parent is an empty string.
+- `id`, `title`, `brief`, `status`, `owner`, `origin_id`, `parent_task_id`, `predecessor_id` and `parent_id` are strings. A missing owner or parent is an empty string.
 - `tags` and `prerequisites` are lists of strings. Prerequisites are task IDs.
 - `metadata` maps string keys to string values. Use `"key" in metadata` before reading an optional key.
 - `search(text, query)` matches a case-insensitive literal substring. It accepts either `title` or `brief`, or any other string expression.
@@ -158,24 +162,33 @@ returned intact rather than dropped.
 `truncated`. Commands in `more` retrieve full task details, note titles and lineage.
 It does not load note bodies or replace a full task inspection before editing.
 
-## Split work or group an epic
+## Organize subtasks
 
-Use [`tasks evolve`](#evolve-a-task-as-the-remaining-work-changes) to split one existing task into independently claimable replacements. The original stays in history, and `tasks watch ORIGINAL_ID --once` reports the outcome across those replacements.
-
-For a standing epic, tag the umbrella `epic` and give the umbrella and each member a shared tag such as `planet-globes`. List the members with:
+Keep the parent open when a lead still owns the final outcome. Workers can claim each subtask independently. Use prerequisites for work that must wait.
 
 ```sh
-taskctl tasks list --tag planet-globes --exclude-tag epic
+taskctl create --title "Release the import tool"          # suppose this returns T4
+taskctl create --parent T4 --title "Write release notes"
+taskctl move T1 --parent T4
+taskctl tree T4
+taskctl list --roots
+taskctl available --under T4
+taskctl move T1 --root
 ```
 
-Add `--status all` to include finished work. The group has no automatic completion rollup. Add a prerequisite when a task must wait for another task to succeed.
+- `tree` shows open tasks, owners and recursive counts. `tree --all` includes closed and evolved definitions. Counts exclude evolved definitions to avoid double counting.
+- `list`, `available`, `blocked` and `in-progress` accept either `--roots` or `--under ID`. The latter returns every depth below ID, excluding ID itself. Both filters apply before pagination.
+- Move an open task and its whole subtree with `move`. Supply its claim if it is in progress. Each task has at most one parent. Cycles involving hierarchy, prerequisites or replacement history are rejected.
+- Finish or move open children before completing or evolving the parent. A lead still completes the parent explicitly after reviewing the result. Reopen parents before children.
+- `cancel ID --cascade --reason TEXT` also cancels pending descendants. If any descendant has an active claim, the entire operation fails. Closed work retains its outcome.
+- Use [evolution](#evolve-a-task-as-the-remaining-work-changes) when replacements take over the original task. They inherit its position in the hierarchy. `parent_task_id` identifies the containing task. `predecessor_id` and the compatible `parent_id` identify the previous definition. History and watch continue to track replacements.
 
 ## Keep progress and task definitions current
 
 Record a checkpoint when something meaningful changes:
 
 ```sh
-taskctl tasks progress T1 --claim CLAIM_TOKEN \
+taskctl progress T1 --claim CLAIM_TOKEN \
   --title 'Valid CSV rows parse; parser tests pass. Malformed-row errors remain.'
 ```
 
@@ -199,7 +212,7 @@ Existing `progress --text` and `--text-file` invocations still work. Input that 
 A heartbeat only refreshes activity and is silent by default:
 
 ```sh
-taskctl tasks heartbeat T1 --claim CLAIM_TOKEN
+taskctl heartbeat T1 --claim CLAIM_TOKEN
 ```
 
 Hooks can handle heartbeats. Agents still need to record what they achieved, what remains and any useful paths or decisions. Activity alone cannot tell you whether the work is advancing.
@@ -225,10 +238,10 @@ Use `tasks evolve` when substantial progress or a discovery makes the current br
 Read the current revision, then use it with the current claim:
 
 ```sh
-taskctl tasks show T1 --json
-taskctl tasks evolve T1 --claim CLAIM_TOKEN --revision REVISION --file remaining.json
-taskctl tasks in-progress
-taskctl tasks available
+taskctl show T1 --json
+taskctl evolve T1 --claim CLAIM_TOKEN --revision REVISION --file remaining.json
+taskctl in-progress
+taskctl available
 ```
 
 The replacements become the current tasks; `T1`'s definition becomes immutable and remains discoverable as `evolved`. Its old claim cannot change either definition. `continue_with` names a ready replacement by its unique plan key, claims it for the same worker and returns a **new claim token**. Use the returned task ID and token from then on. Omit `continue_with` to leave replacements pending for other agents.
@@ -240,31 +253,31 @@ Tags, metadata, prerequisites and scratch references carry forward. Each new bri
 For a small correction, use `tasks edit ID --revision REVISION --brief-file FILE`, with `--claim` when owned. Editing keeps the same task ID. When work is finished, record the actual result and verification:
 
 ```sh
-taskctl tasks complete TASK_ID --claim CLAIM_TOKEN --summary 'Implemented row-numbered errors; parser tests pass.'
+taskctl complete TASK_ID --claim CLAIM_TOKEN --summary 'Implemented row-numbered errors; parser tests pass.'
 ```
 
 If a completed or cancelled task needs more work, reopen it under the same ID:
 
 ```sh
-taskctl tasks reopen TASK_ID --reason 'Verification found another case to fix.'
+taskctl reopen TASK_ID --reason 'Verification found another case to fix.'
 ```
 
 Reopening clears the current result and returns the task to pending. The previous result remains in the event stream. The task can be claimed when its prerequisites are complete, and pending tasks that depend on it wait for it to complete again.
 
-Use `taskctl tasks --help` to browse task commands or `taskctl tasks reopen --help` to see flags for a specific command.
+Use `taskctl --help` to browse task commands or `taskctl reopen --help` to see flags for a specific command.
 
 ### Recover interrupted work deliberately
 
 Inspect `tasks in-progress`, then `tasks show ID`. If a worker is handing off unfinished work, record a checkpoint and release its claim:
 
 ```sh
-taskctl tasks release TASK_ID --claim CLAIM_TOKEN
+taskctl release TASK_ID --claim CLAIM_TOKEN
 ```
 
 For a crashed worker, confirm its process has stopped or isolate its worktree before taking over:
 
 ```sh
-taskctl tasks takeover TASK_ID --expected-claim OLD_CLAIM_TOKEN \
+taskctl takeover TASK_ID --expected-claim OLD_CLAIM_TOKEN \
   --session REPLACEMENT_SESSION_ID --reason 'Previous worker exited; inspected its worktree and remaining changes.'
 ```
 
@@ -280,8 +293,8 @@ Register equipment or a local tool once, then declare which tasks need it:
 
 ```sh
 taskctl resources create unity-main
-taskctl tasks create --title 'Verify globe controls' --brief 'Run native QA.' --requires-resource unity-main
-taskctl tasks claim TASK_ID --session qa-worker
+taskctl create --title 'Verify globe controls' --brief 'Run native QA.' --requires-resource unity-main
+taskctl claim TASK_ID --session qa-worker
 taskctl resources list
 ```
 
@@ -291,15 +304,15 @@ Completing, cancelling, evolving or releasing a claim hands back its resources. 
 
 Codex hook snapshots show the resource holder and its last task activity for subscribed blocked tasks. When a resource release makes a task claimable, the availability event names the released resource. Activity helps a lead investigate stale holds. Restarting taskctl leaves holds in place.
 
-Resource coordination is scoped to one taskctl project. Existing stores upgrade to schema 3. Stop older taskctl processes and upgrade the workers that share a store before using resources. Backups preserve resource names and requirements. Restoring a backup clears active claims and holds.
+Resource coordination is scoped to one taskctl project. Existing stores upgrade to schema 4. Stop older taskctl processes and upgrade the workers that share a store before using resources. Backups preserve resource names and requirements. Restoring a backup clears active claims and holds.
 
 ## Watch work and notify agents
 
 For a human terminal or a script waiting on a result:
 
 ```sh
-taskctl tasks watch T1
-taskctl tasks wait T1 --timeout 30m
+taskctl watch T1
+taskctl wait T1 --timeout 30m
 ```
 
 These follow replacements. `watch` streams updates; `wait` blocks until the overall outcome is known or the timeout expires. Exit status is 0 for completed, 4 for cancelled and 5 for timeout.
@@ -307,7 +320,7 @@ These follow replacements. `watch` streams updates; `wait` blocks until the over
 For notifications that survive consumer restarts, create a subscription:
 
 ```sh
-taskctl tasks subscribe T1 --session coordinator --json
+taskctl subscribe T1 --session coordinator --json
 taskctl subscriptions pending SUBSCRIPTION_ID --session coordinator
 ```
 
@@ -332,7 +345,7 @@ With a watcher or hook running, the default inactivity threshold is 30 minutes. 
 Waking an idle Codex thread is a separate opt-in integration:
 
 ```sh
-taskctl tasks subscribe T1 --session CODEX_THREAD_ID --resume --json
+taskctl subscribe T1 --session CODEX_THREAD_ID --resume --json
 taskctl subscriptions watch SUBSCRIPTION_ID --session CODEX_THREAD_ID --codex
 ```
 
@@ -382,7 +395,9 @@ Keep both the local store and the worktree's `.taskctl.json` out of Git.
 An explicit project ID must match the checkout-local identity.
 New projects still use the XDG locations above.
 
-Opening an older checkout database would upgrade it to schema 3, which older
+### Checkout upgrade
+
+Opening an older checkout database would upgrade it to schema 4, which older
 clients cannot read. The CLI refuses this automatic change. Use `projects show`
 to check the selected project without opening the database. Stop older clients
 and hooks, back up with the original binary using `backup --directory`, and

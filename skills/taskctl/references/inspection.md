@@ -22,7 +22,7 @@ On 0.7.0-dev, use `taskctl tasks context ID` for a short overview. If `truncated
 
 For revisions and changes, pass the returned `cursor` as `--after` while `more` is true. Keep the same filters. With older clients, list all statuses and inspect the individual timestamps and notes.
 
-Repeat `--tag` to require all listed tags. Repeat `--exclude-tag` to omit tasks carrying any of those tags. Default lists contain pending and in-progress definitions. Report evolved originals as history, not additional remaining work. `origin_id` identifies the top-level original; `parent_id` identifies the immediate predecessor.
+Repeat `--tag` to require all listed tags. Repeat `--exclude-tag` to omit tasks carrying any of those tags. Default lists contain pending and in-progress definitions. Report evolved originals as history, not additional remaining work. `origin_id` identifies the top-level original; `predecessor_id` and legacy `parent_id` identify the immediate predecessor. Use `parent_task_id` for grouping. Inspect a subtree with `taskctl tree ID --all` or filter current work with `taskctl list --under ID`.
 
 Use `--where 'search(title, "query")'` for case-insensitive task search. Search `brief` for task text, or use `--where '"beads_id" in metadata && metadata["beads_id"] == "asc-42"'` for an external ID when that metadata has been set. Use `tasks list --status all` to search completed work as well.
 

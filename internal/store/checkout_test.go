@@ -12,7 +12,7 @@ func TestCheckoutUpgradeRequiresConsentAndPreservesClaimAndNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.Exec("UPDATE store_info SET value='2' WHERE key='schema_version'"); err != nil {
+	if _, err = s.DB.Exec("DROP TABLE subtasks; UPDATE store_info SET value='2' WHERE key='schema_version'"); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -39,5 +39,31 @@ func TestCheckoutUpgradeRequiresConsentAndPreservesClaimAndNote(t *testing.T) {
 	var body strings.Builder
 	if err = current.WriteNoteBody(note.ID, &body); err != nil || body.String() != "resume here" {
 		t.Fatalf("lost note: %q %v", body.String(), err)
+	}
+}
+
+func TestSchemaThreeUpgradeKeepsExistingWorkAtRoot(t *testing.T) {
+	s := newTaskTestStore(t)
+	original := mustCreateTask(t, s, CreateSpec{Title: "First plan"})
+	next, err := s.Evolve(original.ID, "", original.Revision, EvolveSpec{Summary: "New plan", Replacements: []CreateSpec{{Title: "Remaining work", Brief: "Finish implementation"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec("DROP TABLE subtasks; UPDATE store_info SET value='3' WHERE key='schema_version'"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err = OpenCheckout(s.databasePath, s.ProjectID, false); ErrorCode(err) != "upgrade_required" {
+		t.Fatalf("opened old checkout without consent: %v", err)
+	}
+	upgraded, err := OpenCheckout(s.databasePath, s.ProjectID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	child := mustCreateTask(t, upgraded, CreateSpec{Title: "Check result", ParentTaskID: next[0].ID})
+	tree, err := upgraded.Tree("", false)
+	if err != nil || len(tree) != 2 || tree[0].ID != next[0].ID || tree[0].ParentTaskID != "" || tree[1].ID != child.ID {
+		t.Fatalf("unexpected hierarchy after upgrade: %+v %v", tree, err)
 	}
 }
