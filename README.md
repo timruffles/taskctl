@@ -138,6 +138,26 @@ taskctl tasks list --status all --where '"beads_id" in metadata && metadata["bea
 
 Expressions can inspect briefs and metadata while the list output stays compact. Progress note bodies are loaded separately with `notes read`.
 
+### Inspecting edits and recent changes
+
+`tasks revisions` pages definition edit events for one task. New edits preserve
+both definitions inside the existing event journal and ordinary backups. Earlier
+edits may contain only field names. Their old text is unavailable. Revision numbers
+also advance for ownership and other changes, so they are not an edit count.
+`tasks history` continues to mean replacement lineage.
+
+`tasks changes` pages all project events in ascending event-ID order. Use the
+returned `cursor` as `--after` while `more` is true. `--since` accepts an RFC3339
+timestamp, inclusively. Together with `--after`, both filters apply. Limits are
+1–100 events. Heartbeats do not generate events. An individual large event is
+returned intact rather than dropped.
+
+`tasks context` emits a JSON current-brief view, bounded to 512–12000 bytes
+(default 3000), including its trailing newline. Owner, prerequisites and the `related_tasks`,
+`regression_of` and `worktree` metadata are included when present. Long text is shortened and marked
+`truncated`. Commands in `more` retrieve full task details, note titles and lineage.
+It does not load note bodies or replace a full task inspection before editing.
+
 ## Split work or group an epic
 
 Use [`tasks evolve`](#evolve-a-task-as-the-remaining-work-changes) to split one existing task into independently claimable replacements. The original stays in history, and `tasks watch ORIGINAL_ID --once` reports the outcome across those replacements.
@@ -353,6 +373,24 @@ Restore creates a **new project** and leaves the source intact. It preserves tas
 
 `backup --file FILE.sqlite` remains available when the store has no live note bodies; it rejects a backup that would omit one. `restore --file FILE.sqlite --name NAME` accepts old SQLite backups and migrates their progress text into the current note format. A current-format database that references external bodies requires a full directory restore. JSON archives and compaction are not supported.
 
+### Existing checkout-local projects
+
+In an existing checkout containing `.taskctl/project.json`, taskctl uses the
+database, notes and scratch in that directory. From that checkout, run
+`taskctl projects attach --path DIR` to share its store with a worktree.
+Keep both the local store and the worktree's `.taskctl.json` out of Git.
+An explicit project ID must match the checkout-local identity.
+New projects still use the XDG locations above.
+
+Opening an older checkout database would upgrade it to schema 3, which older
+clients cannot read. The CLI refuses this automatic change. Use `projects show`
+to check the selected project without opening the database. Stop older clients
+and hooks, back up with the original binary using `backup --directory`, and
+verify a test restore before upgrading. For an authorized upgrade, set
+`TASKCTL_UPGRADE_PROJECT` to that project's ID for one `tasks list` invocation.
+Keep the original backup and binary. Restoring a backup creates another
+project, releases claims and omits scratch and subscriptions.
+
 ## Development and reference
 
 [CI](.github/workflows/ci.yml) runs root unit, process and chaos tests, both example modules and `go vet` on Linux and macOS. Tests use the race detector. Pull requests, pushes to `main`, version tags and manual runs trigger checks. Successful main and version tag runs build all four binary archives.
@@ -377,23 +415,3 @@ Push a version tag such as `v0.5.1`. CI runs the tests before publishing all fou
 ## License
 
 Copyright © 2026 Tim Ruffles. taskctl is licensed under the [MIT License](LICENSE). Dependencies retain their own licenses. Binary archives include their third-party notices.
-
-### Inspecting edits and recent changes
-
-`tasks revisions` pages definition edit events for one task. New edits preserve
-both definitions inside the existing event journal and ordinary backups. Earlier
-edits may contain only field names: their old text is unavailable. Revision numbers
-also advance for ownership and other changes, so they are not an edit count.
-`tasks history` continues to mean replacement lineage.
-
-`tasks changes` pages all project events in ascending event-ID order. Use the
-returned `cursor` as `--after` while `more` is true. `--since` accepts an RFC3339
-timestamp, inclusively; together with `--after`, both filters apply. Limits are
-1–100 events. Heartbeats do not generate events. An individual large event is
-returned intact rather than dropped.
-
-`tasks context` emits a JSON current-brief view, bounded to 512–12000 bytes
-(default 3000), including its trailing newline. Owner, prerequisites and the `related_tasks`,
-`regression_of` and `worktree` metadata are included when present. Long text is shortened and marked
-`truncated`; commands in `more` retrieve full task details, note titles and lineage.
-It does not load note bodies or replace a full task inspection before editing.
