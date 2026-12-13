@@ -846,6 +846,7 @@ func (s *Store) Edit(id, claim string, revision int64, title, brief *string) (Ta
 		if err := requireRevision(t, revision); err != nil {
 			return err
 		}
+		before := Definition{Revision: t.Revision, Title: t.Title, Brief: t.Brief}
 		changed := []string{}
 		if title != nil && newTitle != t.Title {
 			t.Title = newTitle
@@ -865,7 +866,7 @@ func (s *Store) Edit(id, claim string, revision int64, title, brief *string) (Ta
 		if _, err := tx.Exec(`UPDATE tasks SET title=?,brief=?,revision=revision+1,updated_at=?,last_activity_at=CASE WHEN status='in_progress' THEN ? ELSE last_activity_at END WHERE id=?`, t.Title, t.Brief, now, now, n); err != nil {
 			return err
 		}
-		_, err := s.emit(tx, n, "edited", "Edited "+strings.Join(changed, " and "), map[string]any{"fields": changed, "revision": revision + 1})
+		_, err := s.emit(tx, n, "edited", "Edited "+strings.Join(changed, " and "), map[string]any{"fields": changed, "revision": revision + 1, "before": before, "after": Definition{Revision: revision + 1, Title: t.Title, Brief: t.Brief}})
 		return err
 	})
 }

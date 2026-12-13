@@ -86,6 +86,7 @@ var flagSpecs = map[string]flagSpec{
 	"resume":            {"bool", "Allow Codex to resume an idle session", false},
 	"revision":          {"int", "Expected task revision from tasks show", false},
 	"session":           {"string", "Session identifier", false},
+	"since":             {"string", "Read events at or after an RFC3339 timestamp", false},
 	"status":            {"string", "Task status filter (default current)", false},
 	"summary":           {"string", "Completion summary", false},
 	"summary-file":      {"string", "Read a completion summary from a file (use - for stdin)", false},

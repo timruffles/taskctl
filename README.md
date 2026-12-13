@@ -104,6 +104,9 @@ Start with these commands while agents work:
 | A task's brief, latest progress, prerequisites and result | `taskctl tasks show T1` |
 | Recent progress-note titles | `taskctl notes list T1 --limit 10` |
 | One note's full Markdown body | `taskctl notes read NOTE_ID` |
+| Preserved text before and after edits | `taskctl tasks revisions T1 --json` |
+| Bounded current brief and latest outcome | `taskctl tasks context T1 --max-context-bytes 3000` |
+| Project events in event order | `taskctl tasks changes --since 2026-12-01T00:00:00Z --limit 20 --json` |
 | Original and replacement definitions | `taskctl tasks history T1` |
 | A snapshot of an original task's overall outcome | `taskctl tasks watch T1 --once` |
 | Completed work | `taskctl tasks list --status completed` |
@@ -374,3 +377,23 @@ Push a version tag such as `v0.5.1`. CI runs the tests before publishing all fou
 ## License
 
 Copyright © 2026 Tim Ruffles. taskctl is licensed under the [MIT License](LICENSE). Dependencies retain their own licenses. Binary archives include their third-party notices.
+
+### Inspecting edits and recent changes
+
+`tasks revisions` pages definition edit events for one task. New edits preserve
+both definitions inside the existing event journal and ordinary backups. Earlier
+edits may contain only field names: their old text is unavailable. Revision numbers
+also advance for ownership and other changes, so they are not an edit count.
+`tasks history` continues to mean replacement lineage.
+
+`tasks changes` pages all project events in ascending event-ID order. Use the
+returned `cursor` as `--after` while `more` is true. `--since` accepts an RFC3339
+timestamp, inclusively; together with `--after`, both filters apply. Limits are
+1–100 events. Heartbeats do not generate events. An individual large event is
+returned intact rather than dropped.
+
+`tasks context` emits a JSON current-brief view, bounded to 512–12000 bytes
+(default 3000), including its trailing newline. Owner, prerequisites and the `related_tasks`,
+`regression_of` and `worktree` metadata are included when present. Long text is shortened and marked
+`truncated`; commands in `more` retrieve full task details, note titles and lineage.
+It does not load note bodies or replace a full task inspection before editing.

@@ -38,6 +38,8 @@ func (a *app) taskResult(t store.Task) error {
 func (a *app) tasks() error {
 	op := a.command
 	switch op {
+	case "changes", "revisions", "context":
+		return a.inspectTasks(op)
 	case "available", "in-progress", "blocked", "list":
 		return a.listTasks(op)
 	case "create":
