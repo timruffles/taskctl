@@ -87,7 +87,12 @@ func (a *app) run(action handler, needsStore, cleanup bool) error {
 		return err
 	}
 	a.p = p
-	s, err := store.OpenExisting(p.Database, p.ID)
+	var s *store.Store
+	if p.CheckoutLocal() {
+		s, err = store.OpenCheckout(p.Database, p.ID, os.Getenv("TASKCTL_UPGRADE_PROJECT") == p.ID)
+	} else {
+		s, err = store.OpenExisting(p.Database, p.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -132,7 +137,7 @@ func (a *app) projects() error {
 		}
 		return a.ok(p, p.ID+"  "+p.Name)
 	case "attach":
-		id, err := a.o.require("project")
+		cwd, err := os.Getwd()
 		if err != nil {
 			return err
 		}
@@ -140,7 +145,7 @@ func (a *app) projects() error {
 		if err != nil {
 			return err
 		}
-		p, err := project.Load(id)
+		p, err := project.Resolve(a.o.get("project"), cwd)
 		if err != nil {
 			return err
 		}

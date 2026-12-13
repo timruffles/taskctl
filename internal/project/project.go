@@ -24,6 +24,7 @@ type Project struct {
 }
 type Marker struct {
 	ProjectID string `json:"project_id"`
+	Store     string `json:"store,omitempty"`
 }
 type Config struct {
 	Inactivity   string `json:"inactivity"`
@@ -94,22 +95,37 @@ func Create(name string) (Project, error) {
 	return Load(id)
 }
 func Resolve(explicit, cwd string) (Project, error) {
-	if explicit != "" {
-		return Load(explicit)
-	}
-	if id := os.Getenv("TASKCTL_PROJECT"); id != "" {
-		return Load(id)
+	if explicit == "" {
+		explicit = os.Getenv("TASKCTL_PROJECT")
 	}
 	dir, err := filepath.Abs(cwd)
 	if err != nil {
 		return Project{}, err
 	}
 	for {
+		local := filepath.Join(dir, ".taskctl")
+		if _, err := os.Lstat(filepath.Join(local, "project.json")); err == nil {
+			return loadLocal(local, explicit)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Project{}, err
+		}
 		b, err := readConfigFile(filepath.Join(dir, ".taskctl.json"))
 		if err == nil {
 			var m Marker
 			if err = json.Unmarshal(b, &m); err != nil {
 				return Project{}, fmt.Errorf("invalid .taskctl.json: %w", err)
+			}
+			if m.Store != "" {
+				if !filepath.IsAbs(m.Store) || !validID.MatchString(m.ProjectID) {
+					return Project{}, fmt.Errorf("invalid local store marker in %s", dir)
+				}
+				if explicit != "" && explicit != m.ProjectID {
+					return Project{}, fmt.Errorf("checkout project %s does not match requested project %s", m.ProjectID, explicit)
+				}
+				return loadLocal(filepath.Clean(m.Store), m.ProjectID)
+			}
+			if explicit != "" {
+				return Load(explicit)
 			}
 			return Load(m.ProjectID)
 		}
@@ -122,8 +138,33 @@ func Resolve(explicit, cwd string) (Project, error) {
 		}
 		dir = parent
 	}
+	if explicit != "" {
+		return Load(explicit)
+	}
 	return Project{}, fmt.Errorf("no project selected; use --project ID or projects attach --project ID --path DIR")
 }
+
+func loadLocal(dir, expected string) (Project, error) {
+	var p Project
+	b, err := readConfigFile(filepath.Join(dir, "project.json"))
+	if err != nil {
+		return p, err
+	}
+	if err = json.Unmarshal(b, &p); err != nil {
+		return Project{}, err
+	}
+	if !validID.MatchString(p.ID) || (expected != "" && p.ID != expected) {
+		return Project{}, fmt.Errorf("local project identity mismatch in %s", dir)
+	}
+	p.Database = filepath.Join(dir, "tasks.sqlite")
+	p.Scratch = filepath.Join(dir, "scratch")
+	return p, nil
+}
+
+func (p Project) CheckoutLocal() bool {
+	return p.Scratch == filepath.Join(filepath.Dir(p.Database), "scratch")
+}
+
 func Attach(p Project, path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -137,12 +178,21 @@ func Attach(p Project, path string) error {
 		return fmt.Errorf("attachment path must be a directory")
 	}
 	marker := filepath.Join(abs, ".taskctl.json")
-	data, _ := json.MarshalIndent(Marker{p.ID}, "", "  ")
+	if _, err := os.Lstat(filepath.Join(abs, ".taskctl", "project.json")); err == nil {
+		return fmt.Errorf("%s already has a checkout-local store", abs)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	target := Marker{ProjectID: p.ID}
+	if p.CheckoutLocal() {
+		target.Store = filepath.Dir(p.Database)
+	}
+	data, _ := json.MarshalIndent(target, "", "  ")
 	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		var m Marker
 		old, e := readConfigFile(marker)
-		if e == nil && json.Unmarshal(old, &m) == nil && m.ProjectID == p.ID {
+		if e == nil && json.Unmarshal(old, &m) == nil && m == target {
 			return nil
 		}
 		return fmt.Errorf("%s already selects a different project", marker)

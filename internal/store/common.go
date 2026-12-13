@@ -56,14 +56,20 @@ type Store struct {
 }
 
 func Open(path, projectID string) (*Store, error) {
-	return openStore(path, projectID, true)
+	return openStore(path, projectID, true, true)
 }
 
 func OpenExisting(path, projectID string) (*Store, error) {
-	return openStore(path, projectID, false)
+	return openStore(path, projectID, false, true)
 }
 
-func openStore(path, projectID string, create bool) (*Store, error) {
+// OpenCheckout protects local databases shared with earlier clients that
+// cannot read schema 3. Even an inspection command would otherwise upgrade them.
+func OpenCheckout(path, projectID string, allowUpgrade bool) (*Store, error) {
+	return openStore(path, projectID, false, allowUpgrade)
+}
+
+func openStore(path, projectID string, create, allowUpgrade bool) (*Store, error) {
 	if create {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return nil, classify(err)
@@ -93,6 +99,17 @@ func openStore(path, projectID string, create bool) (*Store, error) {
 				return nil, failure("storage_missing", "project database is missing; restore a backup or select the correct project")
 			}
 			return nil, err
+		}
+	}
+	if !allowUpgrade {
+		var version string
+		if err = db.QueryRow("SELECT value FROM store_info WHERE key='schema_version'").Scan(&version); err != nil {
+			db.Close()
+			return nil, classify(err)
+		}
+		if version != "3" {
+			db.Close()
+			return nil, failure("upgrade_required", "checkout store upgrade would prevent access by older clients. Back up with the old CLI and stop old clients before setting TASKCTL_UPGRADE_PROJECT="+projectID+" for one command")
 		}
 	}
 	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err != nil {

@@ -103,3 +103,41 @@ func TestConfigurationFileReadIsBounded(t *testing.T) {
 		t.Fatalf("oversized config read: %v", err)
 	}
 }
+
+func TestLocalStoreFollowsWorktreeAndRejectsWrongIdentity(t *testing.T) {
+	root := isolate(t)
+	primary := filepath.Join(root, "primary")
+	dir := filepath.Join(primary, ".taskctl")
+	linked := filepath.Join(root, "linked")
+	for _, path := range []string{dir, linked} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := filepath.Join(dir, "project.json")
+	if err := os.WriteFile(manifest, []byte(`{"id":"P1234567890abcdef","database":"elsewhere","scratch":"elsewhere"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Resolve("", primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = Attach(p, linked); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{primary, linked} {
+		found, err := Resolve("P1234567890abcdef", filepath.Join(path, "subdir"))
+		if err != nil || found.Database != filepath.Join(dir, "tasks.sqlite") || found.Scratch != filepath.Join(dir, "scratch") {
+			t.Fatalf("wrong store from %s: %+v %v", path, found, err)
+		}
+		if _, err = Resolve("Paaaaaaaaaaaaaaaa", path); err == nil {
+			t.Fatal("accepted mismatched explicit project")
+		}
+	}
+	if err := os.WriteFile(manifest, []byte(`{"id":"Paaaaaaaaaaaaaaaa"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Resolve("", linked); err == nil {
+		t.Fatal("attachment silently followed a replaced project")
+	}
+}
